@@ -43,7 +43,8 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      MODE: ""
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
     steps:
       - uses: actions/checkout@v4
@@ -51,13 +52,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      # ---------------------------------------------------------
       # Decide MODE in base al cron che ha generato il workflow.
       #
       # NON viene usata l'ora effettiva del runner.
       # Quindi anche se GitHub esegue il job molto in ritardo,
       # il MODE rimane quello corretto.
-      # ---------------------------------------------------------
 
       - name: Decide mode (schedule)
         if: github.event_name == 'schedule'
@@ -67,7 +66,6 @@ jobs:
           echo "Schedule ricevuto: $SCHEDULE"
 
           case "$SCHEDULE" in
-
             "7,22,37,52 11 * * 0")
               echo "MODE=start" >> "$GITHUB_ENV"
               echo "MODE selezionato: start"
@@ -89,9 +87,7 @@ jobs:
               ;;
           esac
 
-      # ---------------------------------------------------------
       # Avvio manuale
-      # ---------------------------------------------------------
 
       - name: Set mode (manual)
         if: github.event_name == 'workflow_dispatch'
@@ -99,7 +95,6 @@ jobs:
           echo "MODE=${{ inputs.mode }}" >> "$GITHUB_ENV"
           echo "Modalità manuale: ${{ inputs.mode }}"
 
-      # ---------------------------------------------------------
       # Protezione contro esecuzioni duplicate.
       #
       # START:
@@ -110,7 +105,6 @@ jobs:
       #
       # CLOSE_TIEBREAK:
       # viene eseguito soltanto se poll_type == tiebreak.
-      # ---------------------------------------------------------
 
       - name: Check poll state
         if: env.MODE != ''
@@ -129,13 +123,9 @@ jobs:
             POLL_TYPE=""
           fi
 
-
-          # ----------------------------
           # START
-          # ----------------------------
 
           if [ "$MODE" = "start" ]; then
-
             if [ -f poll_info.json ]; then
               echo "Un sondaggio risulta già attivo."
               echo "Skip del tentativo START duplicato."
@@ -143,60 +133,43 @@ jobs:
             else
               echo "Nessun sondaggio attivo: START autorizzato."
             fi
-
           fi
 
-
-          # ----------------------------
           # CLOSE FIRST
-          # ----------------------------
 
           if [ "$MODE" = "close_first" ]; then
-
             if [ ! -f poll_info.json ]; then
               echo "Nessun sondaggio attivo."
               echo "Skip CLOSE_FIRST."
               echo "MODE=" >> "$GITHUB_ENV"
-
             elif [ "$POLL_TYPE" != "first" ]; then
               echo "Il sondaggio non è di tipo first."
               echo "POLL_TYPE=$POLL_TYPE"
               echo "Skip CLOSE_FIRST."
               echo "MODE=" >> "$GITHUB_ENV"
-
             else
               echo "Sondaggio first trovato: CLOSE_FIRST autorizzato."
             fi
-
           fi
 
-
-          # ----------------------------
           # CLOSE TIEBREAK
-          # ----------------------------
 
           if [ "$MODE" = "close_tiebreak" ]; then
-
             if [ ! -f poll_info.json ]; then
               echo "Nessun tiebreak attivo."
               echo "Skip CLOSE_TIEBREAK."
               echo "MODE=" >> "$GITHUB_ENV"
-
             elif [ "$POLL_TYPE" != "tiebreak" ]; then
               echo "Il sondaggio corrente non è un tiebreak."
               echo "POLL_TYPE=$POLL_TYPE"
               echo "Skip CLOSE_TIEBREAK."
               echo "MODE=" >> "$GITHUB_ENV"
-
             else
               echo "Tiebreak trovato: CLOSE_TIEBREAK autorizzato."
             fi
-
           fi
 
-      # ---------------------------------------------------------
       # Debug
-      # ---------------------------------------------------------
 
       - name: Debug
         if: env.MODE != ''
@@ -213,9 +186,7 @@ jobs:
             echo "poll_info.json non esiste"
           fi
 
-      # ---------------------------------------------------------
       # Python
-      # ---------------------------------------------------------
 
       - uses: actions/setup-python@v5
         if: env.MODE != ''
@@ -227,9 +198,7 @@ jobs:
         if: env.MODE != ''
         run: pip install -r requirements.txt
 
-      # ---------------------------------------------------------
       # Bot
-      # ---------------------------------------------------------
 
       - name: Run bot
         if: env.MODE != ''
@@ -239,13 +208,11 @@ jobs:
           MODE: ${{ env.MODE }}
         run: python bot.py
 
-      # ---------------------------------------------------------
       # Persistenza poll_info.json
       #
       # IMPORTANTE:
       # salviamo lo stato anche dopo close_tiebreak,
       # perché bot.py può eliminare poll_info.json.
-      # ---------------------------------------------------------
 
       - name: Save poll info
         if: env.MODE != ''
@@ -271,7 +238,6 @@ jobs:
           PUSH_OK=false
 
           for i in 1 2 3 4 5; do
-
             echo "Tentativo push $i/5"
 
             git fetch origin main
@@ -291,7 +257,6 @@ jobs:
 
             echo "Push fallito. Riprovo..."
             sleep 3
-
           done
 
           if [ "$PUSH_OK" != "true" ]; then
