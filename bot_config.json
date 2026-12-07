@@ -18,7 +18,7 @@
   ],
   "EXCLUDED_OPTION": "Non posso",
   "MIN_TIEBREAK_VOTES": 3,
-  "FIRST_POLL_QUESTION": "Che giorno preferite?",
+  "FIRST_POLL_QUESTION": "Che giorni preferite?",
   "TIEBREAK_QUESTION": "Ex aequo: quale giorno scegliamo?",
   "GROUP_NAME": "Ciccini",
   "SCHEDULE": {
