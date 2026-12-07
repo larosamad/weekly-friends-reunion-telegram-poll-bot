@@ -61,7 +61,7 @@ async def create_poll(bot, options, question, multiple_answers, poll_type):
 async def send_winner_message(bot, winner):
     await bot.send_message(
         chat_id=CHAT_ID,
-        text=f"{GROUP_NAME} del {winner} palesatevi con la vostra id reaction e proponete eventuali film nei commenti",
+        text=f"{GROUP_NAME} del {winner} palesate la vostra presenza nei commenti o con la vostra id reaction e proponete eventuali film ed esigenze",
     )
     print(f"Messaggio vincitore inviato: {winner}")
 
