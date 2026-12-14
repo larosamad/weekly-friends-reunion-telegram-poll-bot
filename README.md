@@ -1,108 +1,22 @@
 # 🇮🇹 Weekly Poll Bot 
 
-## Configurazione dall’app
-
-I parametri del sondaggio sono ora in `bot_config.json`: `OPTIONS`,
-`EXCLUDED_OPTION`, `MIN_TIEBREAK_VOTES`, `FIRST_POLL_QUESTION`, `TIEBREAK_QUESTION`
-e `GROUP_NAME`. `bot.py` li carica tramite `config.py` a ogni esecuzione, con
-validazione prima di contattare Telegram. Il file viene risolto rispetto alla
-cartella dello script, indipendentemente dalla directory di esecuzione.
-
-L’app nella cartella sorella `friends-reunion-app` permette di caricare e salvare
-questo file tramite GitHub. Pubblica insieme codice, configurazione e workflow
-sul branch predefinito (normalmente `main`). Nell’app usa un token
-fine-grained con accesso al repository e permesso **Contents: Read and write**.
-`BOT_TOKEN` e `CHAT_ID` rimangono nei Secrets. La guida può usare temporaneamente
-il token Telegram per cercare il proprio gruppo, senza salvarlo sul dispositivo.
-
-I salvataggi sono commit GitHub. Hanno effetto dalla successiva esecuzione del bot,
-anche sulla chiusura di sondaggi già attivi; non modificano il testo dei sondaggi
-già pubblicati. Gli orari rimangono gestiti dal workflow.
-
-Test della configurazione (senza token e senza chiamate Telegram):
-`python -m unittest test_config.py`.
-
-## Stato separato e fork
-
-Ogni utente crea il proprio bot e la propria copia del repository. Nel fork
-lasciare selezionato **Copy the main branch only**. I workflow vengono eseguiti
-nell’account del proprietario della copia: non consumano la quota dell’autore
-originale. Non è previsto un bot condiviso.
-
-`main` contiene soltanto codice e configurazione. Il workflow legge e aggiorna
-automaticamente `state.json` su un branch indipendente chiamato `bot-state`.
-Il branch viene creato al primo avvio e non contiene copie del codice o workflow.
-Non ci sono più commit dello stato sul branch del codice.
-
-Lo stato contiene versione, identificativo numerico del repository GitHub,
-impronta della destinazione (ID bot e gruppo) e sondaggio attivo, oppure `null`
-quando non c’è un sondaggio. Non contiene il token né il CHAT_ID in chiaro.
-L’impronta è un controllo di appartenenza, non una cifratura.
-Uno stato appartenente a un altro repository, bot o gruppo viene ignorato;
-un file corrotto interrompe l’esecuzione per evitare invii duplicati.
-Un aggiornamento remoto concorrente fa fallire il push: non viene mai forzato.
-
-Localmente viene usato `.runtime/poll_info.json`, escluso da Git insieme a tutta
-la directory `.runtime`. Un vecchio `poll_info.json` nella radice non viene letto.
-I controlli contro gli invii duplicati valgono anche avviando direttamente `bot.py`.
-Le operazioni Telegram e Git non sono una transazione: un arresto dopo l’invio
-ma prima del salvataggio remoto può comunque richiedere un ripristino manuale.
-
-Se il repository è pubblico, anche `bot-state` è pubblico. La rimozione del file
-da `main` non cancella le copie presenti nei vecchi commit; non viene riscritta
-la cronologia Git.
-
-### Aggiornare un bot con un sondaggio già attivo
-
-Non avviare `start` prima della migrazione se vuoi conservare il sondaggio attuale.
-Prima di aggiornare, annota `message_id` e `poll_type` del vecchio `poll_info.json`.
-Dopo aver pubblicato i nuovi file e workflow:
-
-1. Apri **Actions → Import existing poll state (one time) → Run workflow**.
-2. Inserisci l’ID del messaggio e il tipo del sondaggio del **tuo** gruppo.
-3. Verifica che l’esecuzione riesca e che `bot-state/state.json` contenga lo stato.
-4. Riprendi normalmente con `close_first` o `close_tiebreak`.
-
-La migrazione non contatta Telegram e non può verificare se il sondaggio è ancora
-aperto. Rifiuta di sostituire un altro sondaggio già attivo. Non è necessaria per
-un fork nuovo. Per l’installazione locale attuale è conservata una copia ignorata
-in `.runtime/legacy_poll_info.json`; questo backup non viene distribuito.
-
-I test completi, senza Telegram o GitHub remoto, usano repository Git temporanei:
-`python -m unittest test_config.py test_poll_state.py`.
-
 A Telegram bot that automatically runs a weekly poll to decide which day the group wants to meet up. Powered by GitHub Actions — no server required.
 
 ## How it works
 
-Every **Sunday** the bot sends a multiple-choice poll to the group:
+Il sondaggio parte ogni settimana nel giorno e all’ora salvati dall’app.
+Il valore iniziale è **domenica alle 11:07, ora italiana**. Il primo sondaggio
+rimane aperto 22 ore; se serve uno spareggio, quest’ultimo dura 8 ore.
+Giorno, ora e durate sono personalizzabili nello step 5 dell’app.
 
-> *"Che giorno preferite?"*
-> Non posso / Lunedì sera / Martedì sera / … / Domenica sera
+Alla chiusura del primo sondaggio il bot annuncia il vincitore oppure apre uno
+spareggio tra le opzioni a pari merito, se hanno raggiunto la soglia di voti.
 
-**Monday morning** the bot closes the poll and:
-- If there is a **single winner** → sends the message *"Ciccini del X palesatevi…"*
-- If there is a **tie** → sends a second single-choice poll with only the tied options
-
-**Monday afternoon** (only if there was a tie) the bot closes the tiebreak poll and announces the winner.
-
-```
-Sunday 11:07–11:52 (Europe/Rome)
-│
-└── Poll 1 opens  (multiple choice, ~22h)
-        │
-        ▼
-Monday 09:07–09:52 (Europe/Rome)
-│
-└── Poll 1 closes
-        ├── single winner  →  winner message ✅
-        └── tie            →  Poll 2 opens (single choice, ~8h)
-                                    │
-                                    ▼
-                            Monday 17:07–17:52 (Europe/Rome)
-                            │
-                            └── Poll 2 closes  →  winner message ✅
-```
+Il workflow controlla la programmazione ogni 15 minuti. GitHub può ritardare
+o saltare un’esecuzione: gli orari non sono garantiti al minuto. Il bot recupera
+una partenza in ritardo finché non è trascorsa l’intera durata prevista del primo
+sondaggio; oltre quella finestra aspetta la settimana successiva.
+Le durate decorrono dall’invio effettivo dei rispettivi sondaggi.
 
 ## Setup
 
@@ -132,55 +46,48 @@ Go to your repo → **Settings → Secrets and variables → Actions → New rep
 
 Go to **Settings → Actions → General → Workflow permissions** and select **Read and write permissions**.
 
-This lets the workflow create and update the isolated `bot-state` branch.
+This is needed so the workflow can commit `poll_info.json` to the repo.
 
 ### 5. Deploy
 
-Push the code to your repo. The workflow will trigger automatically every Sunday.
+Pubblica tutti i file, incluso il workflow aggiornato, nel branch predefinito della tua copia. Abilita Actions per attivare i controlli della programmazione.
 
 You can also run it manually from **Actions → Telegram weekly poll → Run workflow**.
 
-## Avvio manuale
+## Manual trigger
 
-Da **Actions → Telegram weekly poll → Run workflow** scegli:
+The workflow can be triggered manually with a specific mode:
 
-| Modalità | Effetto |
-|----------|---------|
-| `start` | Invia subito il primo sondaggio, a qualsiasi ora, se non ne è registrato uno. Se uno stato esiste, salta l'invio per evitare duplicati. |
-| `force_start` | Chiude prima il sondaggio registrato e ne invia uno nuovo. Se Telegram conferma che era già chiuso, riconcilia lo stato residuo. |
-| `close_first` | Chiude il primo sondaggio e annuncia il vincitore o avvia lo spareggio. |
-| `close_tiebreak` | Chiude lo spareggio e annuncia il vincitore, se ci sono voti validi. |
+| Mode | Description |
+|------|-------------|
+| `auto` | Checks the saved weekly schedule and active deadlines |
+| `start` | Opens poll 1 immediately if no poll is registered |
+| `force_start` | Closes the registered poll before opening a replacement |
+| `close_first` | Closes poll 1, announces winner or opens tiebreak |
+| `close_tiebreak` | Closes poll 2 and announces winner |
 
-Telegram non espone al bot una lettura generica dello stato di un sondaggio tramite
-message ID. Uno stato registrato può quindi riferirsi anche a un sondaggio chiuso
-esternamente: `start` non può distinguerlo da uno aperto. Usa `force_start`
-solo quando vuoi sostituire il sondaggio precedente. Se Telegram non conferma la
-chiusura (per esempio messaggio non trovato o permessi mancanti), l'operazione
-fallisce e conserva lo stato: verifica il messaggio e i permessi prima di riprovare.
-Non elimina automaticamente stati corrotti o messaggi non verificabili.
+Un avvio manuale parte subito, indipendentemente dall’orario. Se esiste uno stato
+registrato, `start` evita un duplicato anche quando il sondaggio potrebbe essere
+stato chiuso esternamente. `force_start` chiude il sondaggio precedente e ne
+apre uno nuovo; se è già chiuso o i suoi risultati sono già registrati, riconcilia
+lo stato. Eventuali risultati salvati e non ancora annunciati vengono sostituiti.
+Se Telegram non conferma la chiusura, l’operazione fallisce conservando lo stato:
+verifica messaggio e permessi prima di riprovare.
 
-Il ciclo settimanale inizia la domenica alle 00:00 nel fuso Europe/Rome. Dopo un
-primo sondaggio avviato manualmente o automaticamente, gli ulteriori tentativi
-**automatici** di avvio nello stesso ciclo sono saltati anche se il sondaggio è
-stato chiuso; la settimana successiva segue normalmente il cron del workflow.
-Un avvio manuale dopo la chiusura resta esplicito e consentito. Gli stati salvati
-prima di questa versione non contengono il ciclo: la protezione del ciclo inizia
-con il prossimo primo sondaggio inviato da questa versione. Le chiusure automatiche
-continuano a seguire gli orari previsti, anche dopo un avvio manuale.
-
-I test completi non inviano sondaggi: `python -m unittest discover -v` (con le
-dipendenze di `requirements.txt` installate).
+Un avvio manuale registra il ciclo della settimana locale (da lunedì a domenica),
+anche se precede l’orario configurato. Questo impedisce un secondo avvio automatico
+in quella settimana; la settimana successiva segue la programmazione salvata.
+Le durate e le chiusure decorrono dall’invio effettivo.
 
 ## Files
 
 | File | Description |
 |------|-------------|
 | `bot.py` | Main bot logic |
-| `.github/workflows/telegram-poll.yml` | Scheduled and manual workflow |
-| `poll_state.py` | Validates runtime state and repository/destination identity |
-| `state_store.py` | Restores and saves state on the isolated branch |
-| `state.json` (on `bot-state` only) | Active poll state between runs |
-| `.github/workflows/import-legacy-state.yml` | Optional explicit migration of an existing poll |
+| `.github/workflows/telegram-poll.yml` | GitHub Actions workflow |
+| `poll_info.json` | Auto-generated — active poll, closing deadline and cached results |
+| `schedule_state.json` | Auto-generated — last weekly cycle sent, retained after closing |
+| `scheduler.py` | Weekly scheduling and checks without Telegram dependencies |
 | `requirements.txt` | Python dependencies |
 
 ## Requirements
@@ -189,3 +96,76 @@ dipendenze di `requirements.txt` installate).
 ```
 python-telegram-bot
 ```
+
+## Configurazione dall’app Friends Reunion
+
+`bot_config.json` contiene le impostazioni modificabili dall’app. `config.py`
+le valida e `bot.py` le legge a ogni esecuzione. I valori iniziali mantengono
+le opzioni, le domande, il nome del gruppo e la soglia dello spareggio esistenti.
+
+| Campo | Uso |
+|---|---|
+| `OPTIONS` | Da 2 a 12 risposte, ciascuna da 1 a 100 caratteri |
+| `EXCLUDED_OPTION` | Risposta esclusa dalla vittoria; deve coincidere con una delle opzioni |
+| `MIN_TIEBREAK_VOTES` | Voti minimi per aprire lo spareggio in caso di parità |
+| `FIRST_POLL_QUESTION` | Domanda del primo sondaggio, massimo 300 caratteri |
+| `TIEBREAK_QUESTION` | Domanda dello spareggio, massimo 300 caratteri |
+| `GROUP_NAME` | Nome usato nel messaggio del vincitore, massimo 100 caratteri |
+
+Un nuovo fork include automaticamente `bot_config.json` e `config.py`.
+Per aggiornare una copia esistente usa **Sync fork → Update branch** su GitHub.
+Il bot deve ricevere anche il nuovo `bot.py`: aggiungere solo il JSON non basta.
+
+Nell’app usa il proprietario, il repository e il branch della tua copia.
+Il token GitHub deve includere quella copia con **Contents: Read and write**
+per caricare e salvare le impostazioni, e **Actions: Read and write** per avviare
+la prova. Il workflow rimane `telegram-poll.yml`.
+
+Non inserire credenziali nel JSON: `BOT_TOKEN` e `CHAT_ID` restano nei GitHub
+Secrets. Le modifiche alle impostazioni vengono lette alla prossima esecuzione;
+non riscrivono i messaggi Telegram già inviati. Lo stato del sondaggio continua
+a essere salvato dal workflow in `poll_info.json`.
+
+Test locali senza credenziali e senza inviare messaggi:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+## Programmazione settimanale
+
+La chiave `SCHEDULE` in `bot_config.json` contiene:
+
+```json
+{
+  "weekday": 6,
+  "time": "11:07",
+  "timezone": "Europe/Rome",
+  "first_poll_hours": 22,
+  "tiebreak_hours": 8
+}
+```
+
+`weekday` va da 0 (lunedì) a 6 (domenica). Le durate sono ore intere positive,
+per un totale inferiore a 168 ore. I file precedenti senza `SCHEDULE` usano i
+valori iniziali. L’ora legale italiana è gestita automaticamente. Un orario
+inesistente durante il cambio primaverile viene spostato dopo il salto; durante
+il cambio autunnale viene usata la prima occorrenza dell’ora ripetuta.
+
+Le scadenze di un sondaggio già inviato e la durata del suo eventuale spareggio
+restano quelle assegnate alla partenza. Cambiare giorno o ora non invia un secondo
+ciclo nella stessa settimana già gestita. Un sondaggio attivo ha sempre priorità:
+il successivo non parte finché quello precedente non è concluso.
+
+Lo stato viene salvato sul branch eseguito e associato a repository e gruppo.
+Un nuovo fork ignora lo stato con un’associazione diversa. Non eliminare
+`schedule_state.json`: serve a ricordare che l’invio settimanale è già avvenuto.
+Un vecchio `poll_info.json` senza scadenza viene mantenuto e riceve una scadenza
+pari alla durata configurata a partire dal primo controllo dopo l’aggiornamento.
+
+Per attivare la funzione su un fork esistente, sincronizza anche `scheduler.py`,
+`config.py`, `bot.py` e `.github/workflows/telegram-poll.yml`, non solo il JSON.
+Le esecuzioni programmate leggono il branch predefinito. L’app può rimanere chiusa.
+I controlli periodici utilizzano la quota GitHub Actions del proprietario della copia.
+Se il salvataggio dello stato fallisce dopo un invio Telegram, controlla l’esecuzione
+prima di rilanciarla: l’invio e il commit su GitHub non sono una transazione unica.

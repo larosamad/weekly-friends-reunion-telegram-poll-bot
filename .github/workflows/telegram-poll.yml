@@ -2,21 +2,17 @@ name: Telegram weekly poll
 
 on:
   schedule:
-    # Europe/Rome; extra attempts are protected against duplicate sends.
-    - cron: "7,22,37,52 11 * * 0"
-      timezone: "Europe/Rome"
-    - cron: "7,22,37,52 9 * * 1"
-      timezone: "Europe/Rome"
-    - cron: "7,22,37,52 17 * * 1"
-      timezone: "Europe/Rome"
+    # Check saved settings every 15 minutes. GitHub may delay scheduled runs.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "MODE da eseguire"
+        description: "Operazione (auto rispetta la programmazione salvata)"
         required: true
-        default: start
+        default: "auto"
         type: choice
         options:
+          - auto
           - start
           - force_start
           - close_first
@@ -33,62 +29,78 @@ jobs:
   poll:
     runs-on: ubuntu-latest
     env:
-      MODE: ""
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: true
-
-      - name: Decide mode (schedule)
-        if: github.event_name == 'schedule'
-        env:
-          SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          case "$SCHEDULE" in
-            "7,22,37,52 11 * * 0") echo "MODE=start" >> "$GITHUB_ENV" ;;
-            "7,22,37,52 9 * * 1") echo "MODE=close_first" >> "$GITHUB_ENV" ;;
-            "7,22,37,52 17 * * 1") echo "MODE=close_tiebreak" >> "$GITHUB_ENV" ;;
-            *) echo "::error::Schedule sconosciuto"; exit 1 ;;
-          esac
-
-      - name: Set mode (manual)
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REQUESTED_MODE: ${{ inputs.mode }}
-        run: |
-          case "$REQUESTED_MODE" in
-            start|force_start|close_first|close_tiebreak) echo "MODE=$REQUESTED_MODE" >> "$GITHUB_ENV" ;;
-            *) echo "::error::Modalità non valida"; exit 1 ;;
-          esac
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
+          cache: "pip"
 
-      - name: Restore isolated poll state
-        id: restore
+      - name: Validate secrets
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-        run: python state_store.py restore
+        run: |
+          if [ -z "${BOT_TOKEN//[[:space:]]/}" ] || [ -z "${CHAT_ID//[[:space:]]/}" ]; then
+            echo "::error::Aggiungi BOT_TOKEN e CHAT_ID nei Secrets Actions di questa copia del repository."
+            exit 1
+          fi
+
+      - name: Check poll state and schedule
+        id: schedule
+        env:
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          REQUESTED_MODE: ${{ github.event_name == 'schedule' && 'auto' || inputs.mode }}
+        run: python scheduler.py
 
       - name: Install dependencies
+        if: steps.schedule.outputs.mode != ''
         run: pip install -r requirements.txt
 
       - name: Run bot
-        if: env.MODE != ''
+        if: steps.schedule.outputs.mode != ''
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
+          MODE: ${{ steps.schedule.outputs.mode }}
         run: python bot.py
 
-      # Preserve state changes even if a later Telegram operation failed.
-      # Never save if restore failed; never force-push remote state.
-      - name: Save isolated poll state
-        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+      # Preserve an active poll even if a later Telegram operation fails.
+      - name: Save poll state
+        if: always() && steps.schedule.outcome == 'success'
         env:
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.CHAT_ID }}
-        run: python state_store.py save
+          STATE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for file in poll_info.json schedule_state.json; do
+            if [ -f "$file" ]; then
+              git add -- "$file"
+            else
+              git rm --ignore-unmatch -- "$file"
+            fi
+          done
+          if git diff --cached --quiet; then
+            echo "Nessuna modifica allo stato."
+            exit 0
+          fi
+          git commit -m "Save poll state [skip ci]"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "$STATE_BRANCH"
+            if git rebase "origin/$STATE_BRANCH"; then
+              if git push origin "HEAD:$STATE_BRANCH"; then
+                exit 0
+              fi
+            else
+              git rebase --abort || true
+            fi
+            sleep 3
+          done
+          echo "::error::Impossibile salvare lo stato. Controlla i permessi di scrittura di Actions."
+          exit 1

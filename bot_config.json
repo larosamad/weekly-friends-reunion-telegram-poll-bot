@@ -1,8 +1,28 @@
 {
-  "OPTIONS": ["Non posso", "Lunedì sera", "Martedì sera", "Mercoledì sera", "Giovedì sera", "Venerdì sera", "Sabato pomeriggio", "Sabato sera", "Domenica pomeriggio", "Domenica sera"],
+  "OPTIONS": [
+    "Non posso",
+    "Lunedì sera (discord)",
+    "Martedì sera (discord)",
+    "Mercoledì sera (discord)",
+    "Giovedì sera (discord)",
+    "Venerdì sera (discord)",
+    "Venerdì sera (casa madda)",
+    "Sabato pomeriggio (discord)",
+    "Sabato pomeriggio (casa madda)",
+    "Sabato sera (discord)",
+    "Domenica pomeriggio (discord)",
+    "Domenica sera (discord)"
+  ],
   "EXCLUDED_OPTION": "Non posso",
   "MIN_TIEBREAK_VOTES": 3,
-  "FIRST_POLL_QUESTION": "Che giorno preferite?",
-  "TIEBREAK_QUESTION": "Ex aequo: quale giorno scegliamo?",
-  "GROUP_NAME": "Ciccini"
+  "FIRST_POLL_QUESTION": "Che giorni preferite? (scelta multipla)",
+  "TIEBREAK_QUESTION": "Ex aequo: quale giorno scegliamo? (scelta singola)",
+  "GROUP_NAME": "Ciccini",
+  "SCHEDULE": {
+    "weekday": 6,
+    "time": "11:07",
+    "timezone": "Europe/Rome",
+    "first_poll_hours": 22,
+    "tiebreak_hours": 8
+  }
 }
