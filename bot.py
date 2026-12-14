@@ -1,17 +1,13 @@
 import os
-import json
 import asyncio
 from collections.abc import Sequence
-from typing import Literal, TypedDict
 
 from telegram import Bot, InputPollOption, PollOption
-
-PollType = Literal["first", "tiebreak"]
-
-
-class PollInfo(TypedDict):
-    message_id: int
-    poll_type: PollType
+from telegram.error import BadRequest
+from config import load_config
+from poll_state import (
+    PollType, cycle_id, delete_poll_info, load_poll_info, load_state, mode_allowed, save_poll_info,
+)
 
 
 def get_env(name: str) -> str:
@@ -27,36 +23,13 @@ BOT_TOKEN = get_env("BOT_TOKEN")
 CHAT_ID = int(get_env("CHAT_ID"))
 MODE = get_env("MODE")
 
-OPTIONS: list[str] = [
-    "Non posso",
-    "Lunedì sera",
-    "Martedì sera",
-    "Mercoledì sera",
-    "Giovedì sera",
-    "Venerdì sera",
-    "Sabato pomeriggio",
-    "Sabato sera",
-    "Domenica pomeriggio",
-    "Domenica sera",
-]
-
-EXCLUDED_OPTION = "Non posso"
-POLL_FILE = "poll_info.json"
-MIN_TIEBREAK_VOTES = 3
-FIRST_POLL_QUESTION = "Che giorno preferite?"
-TIEBREAK_QUESTION = "Ex aequo: quale giorno scegliamo?"
-GROUP_NAME = "Ciccini"
-
-def load_poll_info() -> PollInfo | None:
-    if not os.path.exists(POLL_FILE):
-        return None
-
-    with open(POLL_FILE) as file:
-        return json.load(file)
-
-def save_poll_info(message_id: int, poll_type: PollType) -> None:
-    with open(POLL_FILE, "w") as file:
-        json.dump({"message_id": message_id, "poll_type": poll_type}, file)
+CONFIG = load_config()
+OPTIONS: list[str] = CONFIG["OPTIONS"]
+EXCLUDED_OPTION = CONFIG["EXCLUDED_OPTION"]
+MIN_TIEBREAK_VOTES = CONFIG["MIN_TIEBREAK_VOTES"]
+FIRST_POLL_QUESTION = CONFIG["FIRST_POLL_QUESTION"]
+TIEBREAK_QUESTION = CONFIG["TIEBREAK_QUESTION"]
+GROUP_NAME = CONFIG["GROUP_NAME"]
 
 async def create_poll(
     bot: Bot,
@@ -108,11 +81,6 @@ async def close_poll(bot: Bot) -> list[PollOption]:
     return tied_opts
 
 
-def delete_poll_info() -> None:
-    if os.path.exists(POLL_FILE):
-        os.remove(POLL_FILE)
-        print("Removed poll info file")
-
 async def close_first_poll(bot: Bot) -> None:
     tied = await close_poll(bot)
     if len(tied) == 1:
@@ -141,24 +109,39 @@ async def close_tiebreak_poll(bot: Bot) -> None:
     tied = await close_poll(bot)
     if tied:
         await send_winner_message(bot, tied[0].text)
-        delete_poll_info()
+    delete_poll_info()
 
 
 async def main() -> None:
+    state = load_state()
+    poll = state['poll']
+    if MODE == 'start' and poll is not None:
+        print(f"Sondaggio registrato (message_id={poll['message_id']}, tipo={poll['poll_type']}): "
+              "start saltato per evitare duplicati. Lo stato potrebbe essere residuo; "
+              "usa force_start per chiudere o riconciliare il sondaggio precedente.")
+        return
+    if not mode_allowed(MODE, poll):
+        print(f"Modalità {MODE} saltata: nessun sondaggio del tipo richiesto.")
+        return
+    if (MODE == 'start' and os.getenv('GITHUB_EVENT_NAME') == 'schedule'
+            and state['last_start_cycle'] == cycle_id()):
+        print('Avvio automatico saltato: sondaggio già inviato in questo ciclo settimanale.')
+        return
     bot = Bot(BOT_TOKEN)
-
-    if MODE == "start":
-        await create_poll(
-            bot, OPTIONS, FIRST_POLL_QUESTION,
-            multiple_answers=True, poll_type="first",
-        )
-    elif MODE == "close_first":
+    if MODE == 'force_start' and poll is not None:
+        try:
+            await bot.stop_poll(chat_id=CHAT_ID, message_id=poll['message_id'])
+            print(f"Sondaggio precedente chiuso: message_id={poll['message_id']}")
+        except BadRequest as exc:
+            # Telegram may report a poll that was already closed externally.
+            if 'poll has already been closed' not in str(exc).lower():
+                raise
+            print(f"Stato residuo: sondaggio {poll['message_id']} già chiuso su Telegram.")
+        delete_poll_info()
+    if MODE in ('start', 'force_start'):
+        await create_poll(bot, OPTIONS, FIRST_POLL_QUESTION,
+                          multiple_answers=True, poll_type='first')
+    elif MODE == 'close_first':
         await close_first_poll(bot)
-    elif MODE == "close_tiebreak":
+    elif MODE == 'close_tiebreak':
         await close_tiebreak_poll(bot)
-    else:
-        raise RuntimeError(f"MODE '{MODE}' non riconosciuto (atteso: start / close_first / close_tiebreak)")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())

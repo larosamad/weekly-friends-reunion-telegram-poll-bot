@@ -2,32 +2,23 @@ name: Telegram weekly poll
 
 on:
   schedule:
-    # START
-    # Domenica ore 11:07 italiane.
-    # I tentativi successivi servono come backup nel caso
-    # GitHub ritardi o salti uno degli schedule.
+    # Europe/Rome; extra attempts are protected against duplicate sends.
     - cron: "7,22,37,52 11 * * 0"
       timezone: "Europe/Rome"
-
-    # CLOSE FIRST
-    # Lunedì dalle 09:07 alle 09:52 italiane.
     - cron: "7,22,37,52 9 * * 1"
       timezone: "Europe/Rome"
-
-    # CLOSE TIEBREAK
-    # Lunedì dalle 17:07 alle 17:52 italiane.
     - cron: "7,22,37,52 17 * * 1"
       timezone: "Europe/Rome"
-
   workflow_dispatch:
     inputs:
       mode:
         description: "MODE da eseguire"
         required: true
-        default: "start"
+        default: start
         type: choice
         options:
           - start
+          - force_start
           - close_first
           - close_tiebreak
 
@@ -41,226 +32,63 @@ concurrency:
 jobs:
   poll:
     runs-on: ubuntu-latest
-
     env:
       MODE: ""
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           persist-credentials: true
-
-      # Decide MODE in base al cron che ha generato il workflow.
-      #
-      # NON viene usata l'ora effettiva del runner.
-      # Quindi anche se GitHub esegue il job molto in ritardo,
-      # il MODE rimane quello corretto.
 
       - name: Decide mode (schedule)
         if: github.event_name == 'schedule'
         env:
           SCHEDULE: ${{ github.event.schedule }}
         run: |
-          echo "Schedule ricevuto: $SCHEDULE"
-
           case "$SCHEDULE" in
-            "7,22,37,52 11 * * 0")
-              echo "MODE=start" >> "$GITHUB_ENV"
-              echo "MODE selezionato: start"
-              ;;
-
-            "7,22,37,52 9 * * 1")
-              echo "MODE=close_first" >> "$GITHUB_ENV"
-              echo "MODE selezionato: close_first"
-              ;;
-
-            "7,22,37,52 17 * * 1")
-              echo "MODE=close_tiebreak" >> "$GITHUB_ENV"
-              echo "MODE selezionato: close_tiebreak"
-              ;;
-
-            *)
-              echo "::warning::Schedule sconosciuto: $SCHEDULE"
-              echo "MODE=" >> "$GITHUB_ENV"
-              ;;
+            "7,22,37,52 11 * * 0") echo "MODE=start" >> "$GITHUB_ENV" ;;
+            "7,22,37,52 9 * * 1") echo "MODE=close_first" >> "$GITHUB_ENV" ;;
+            "7,22,37,52 17 * * 1") echo "MODE=close_tiebreak" >> "$GITHUB_ENV" ;;
+            *) echo "::error::Schedule sconosciuto"; exit 1 ;;
           esac
-
-      # Avvio manuale
 
       - name: Set mode (manual)
         if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_MODE: ${{ inputs.mode }}
         run: |
-          echo "MODE=${{ inputs.mode }}" >> "$GITHUB_ENV"
-          echo "Modalità manuale: ${{ inputs.mode }}"
-
-      # Protezione contro esecuzioni duplicate.
-      #
-      # START:
-      # se esiste già un poll attivo, non crearne un altro.
-      #
-      # CLOSE_FIRST:
-      # viene eseguito soltanto se poll_type == first.
-      #
-      # CLOSE_TIEBREAK:
-      # viene eseguito soltanto se poll_type == tiebreak.
-
-      - name: Check poll state
-        if: env.MODE != ''
-        run: |
-          echo "MODE richiesto: $MODE"
-
-          if [ -f poll_info.json ]; then
-            echo "poll_info.json trovato:"
-            cat poll_info.json
-
-            POLL_TYPE=$(python -c "import json; print(json.load(open('poll_info.json')).get('poll_type', ''))")
-
-            echo "POLL_TYPE=$POLL_TYPE"
-          else
-            echo "poll_info.json non esiste"
-            POLL_TYPE=""
-          fi
-
-          # START
-
-          if [ "$MODE" = "start" ]; then
-            if [ -f poll_info.json ]; then
-              echo "Un sondaggio risulta già attivo."
-              echo "Skip del tentativo START duplicato."
-              echo "MODE=" >> "$GITHUB_ENV"
-            else
-              echo "Nessun sondaggio attivo: START autorizzato."
-            fi
-          fi
-
-          # CLOSE FIRST
-
-          if [ "$MODE" = "close_first" ]; then
-            if [ ! -f poll_info.json ]; then
-              echo "Nessun sondaggio attivo."
-              echo "Skip CLOSE_FIRST."
-              echo "MODE=" >> "$GITHUB_ENV"
-            elif [ "$POLL_TYPE" != "first" ]; then
-              echo "Il sondaggio non è di tipo first."
-              echo "POLL_TYPE=$POLL_TYPE"
-              echo "Skip CLOSE_FIRST."
-              echo "MODE=" >> "$GITHUB_ENV"
-            else
-              echo "Sondaggio first trovato: CLOSE_FIRST autorizzato."
-            fi
-          fi
-
-          # CLOSE TIEBREAK
-
-          if [ "$MODE" = "close_tiebreak" ]; then
-            if [ ! -f poll_info.json ]; then
-              echo "Nessun tiebreak attivo."
-              echo "Skip CLOSE_TIEBREAK."
-              echo "MODE=" >> "$GITHUB_ENV"
-            elif [ "$POLL_TYPE" != "tiebreak" ]; then
-              echo "Il sondaggio corrente non è un tiebreak."
-              echo "POLL_TYPE=$POLL_TYPE"
-              echo "Skip CLOSE_TIEBREAK."
-              echo "MODE=" >> "$GITHUB_ENV"
-            else
-              echo "Tiebreak trovato: CLOSE_TIEBREAK autorizzato."
-            fi
-          fi
-
-      # Debug
-
-      - name: Debug
-        if: env.MODE != ''
-        run: |
-          echo "============================"
-          echo "MODE=$MODE"
-          echo "EVENT=${{ github.event_name }}"
-          echo "SCHEDULE=${{ github.event.schedule }}"
-          echo "============================"
-
-          if [ -f poll_info.json ]; then
-            cat poll_info.json
-          else
-            echo "poll_info.json non esiste"
-          fi
-
-      # Python
+          case "$REQUESTED_MODE" in
+            start|force_start|close_first|close_tiebreak) echo "MODE=$REQUESTED_MODE" >> "$GITHUB_ENV" ;;
+            *) echo "::error::Modalità non valida"; exit 1 ;;
+          esac
 
       - uses: actions/setup-python@v5
-        if: env.MODE != ''
         with:
           python-version: "3.11"
-          cache: "pip"
+          cache: pip
+
+      - name: Restore isolated poll state
+        id: restore
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python state_store.py restore
 
       - name: Install dependencies
-        if: env.MODE != ''
         run: pip install -r requirements.txt
-
-      # Bot
 
       - name: Run bot
         if: env.MODE != ''
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-          MODE: ${{ env.MODE }}
         run: python bot.py
 
-      # Persistenza poll_info.json
-      #
-      # IMPORTANTE:
-      # salviamo lo stato anche dopo close_tiebreak,
-      # perché bot.py può eliminare poll_info.json.
-
-      - name: Save poll info
-        if: env.MODE != ''
-        run: |
-          set -e
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          if [ -f poll_info.json ]; then
-            git add poll_info.json
-          else
-            git rm --ignore-unmatch poll_info.json
-          fi
-
-          if git diff --cached --quiet; then
-            echo "Nessuna modifica a poll_info.json."
-            exit 0
-          fi
-
-          git commit -m "Save poll info [skip ci]"
-
-          PUSH_OK=false
-
-          for i in 1 2 3 4 5; do
-            echo "Tentativo push $i/5"
-
-            git fetch origin main
-
-            if ! git rebase origin/main; then
-              echo "Rebase fallito."
-              git rebase --abort || true
-              sleep 3
-              continue
-            fi
-
-            if git push origin HEAD:main; then
-              echo "Push riuscito."
-              PUSH_OK=true
-              break
-            fi
-
-            echo "Push fallito. Riprovo..."
-            sleep 3
-          done
-
-          if [ "$PUSH_OK" != "true" ]; then
-            echo "::error::Impossibile salvare poll_info.json dopo 5 tentativi."
-            echo "::error::Verifica Settings -> Actions -> General -> Workflow permissions."
-            exit 1
-          fi
+      # Preserve state changes even if a later Telegram operation failed.
+      # Never save if restore failed; never force-push remote state.
+      - name: Save isolated poll state
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python state_store.py save
